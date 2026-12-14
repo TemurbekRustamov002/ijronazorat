@@ -1,0 +1,599 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core helper primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isBootstrappedSuperAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'rovodevai@gmail.com';
+    }
+
+    function staffDocExists(uid) {
+      return exists(/databases/$(database)/documents/staffDirectory/$(uid));
+    }
+
+    function getStaffRole(uid) {
+      return get(/databases/$(database)/documents/staffDirectory/$(uid)).data.role;
+    }
+
+    function isStaffActive(uid) {
+      return staffDocExists(uid) && get(/databases/$(database)/documents/staffDirectory/$(uid)).data.active == true;
+    }
+
+    function isSuperAdmin() {
+      return isVerifiedUser() && (
+        isBootstrappedSuperAdmin() ||
+        (isStaffActive(request.auth.uid) && getStaffRole(request.auth.uid) == 'super_admin')
+      );
+    }
+
+    function isDirector() {
+      return isVerifiedUser() && (
+        isSuperAdmin() ||
+        (isStaffActive(request.auth.uid) && getStaffRole(request.auth.uid) == 'director')
+      );
+    }
+
+    function isManager() {
+      return isVerifiedUser() &&
+        isStaffActive(request.auth.uid) &&
+        getStaffRole(request.auth.uid) == 'manager';
+    }
+
+    function isSupervisor() {
+      return isDirector() || isManager();
+    }
+
+    // Entity validation blueprints
+    function isValidDepartment(data) {
+      return data.keys().hasAll(['name', 'description', 'headId', 'headName', 'active', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['name', 'description', 'headId', 'headName', 'active', 'createdAt', 'updatedAt']) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.description is string && data.description.size() <= 500 &&
+        data.headId is string && data.headId.size() <= 128 &&
+        (data.headId == '' || isValidId(data.headId)) &&
+        data.headName is string && data.headName.size() <= 120 &&
+        data.active is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStaffMember(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'role', 'department', 'position', 'active', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'displayName', 'role', 'departmentId', 'department', 'position',
+          'active', 'pendingActivation', 'inviteId', 'createdAt', 'updatedAt'
+        ]) &&
+        data.uid is string && data.uid == userId && isValidId(data.uid) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        data.role in ['super_admin', 'director', 'manager', 'employee'] &&
+        (!('departmentId' in data) || (data.departmentId is string && data.departmentId.size() <= 128)) &&
+        data.department is string && data.department.size() <= 100 &&
+        data.position is string && data.position.size() <= 100 &&
+        data.active is bool &&
+        (!('pendingActivation' in data) || data.pendingActivation is bool) &&
+        (!('inviteId' in data) || (data.inviteId is string && data.inviteId.size() <= 128)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivateInfo(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'phone', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'phone', 'createdAt', 'updatedAt']) &&
+        data.uid is string && data.uid == userId && isValidId(data.uid) &&
+        data.email is string && data.email.size() <= 254 &&
+        data.phone is string && data.phone.size() <= 40 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStaffInvite(data, inviteId) {
+      return data.keys().hasAll(['emailHash', 'email', 'staffUid', 'createdById', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['emailHash', 'email', 'staffUid', 'createdById', 'createdAt', 'updatedAt']) &&
+        data.emailHash is string && data.emailHash == inviteId && isValidId(data.emailHash) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 254 &&
+        isValidId(data.staffUid) &&
+        isValidId(data.createdById) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isClaimingOwnInvite(inviteId) {
+      return isVerifiedUser() &&
+        isValidId(inviteId) &&
+        exists(/databases/$(database)/documents/staffInvites/$(inviteId)) &&
+        get(/databases/$(database)/documents/staffInvites/$(inviteId)).data.email == request.auth.token.email.lower();
+    }
+
+    function isClaimingPreStaff(preUid) {
+      return isVerifiedUser() &&
+        isValidId(preUid) &&
+        staffDocExists(preUid) &&
+        get(/databases/$(database)/documents/staffDirectory/$(preUid)).data.get('pendingActivation', false) == true &&
+        get(/databases/$(database)/documents/staffDirectory/$(preUid)).data.get('inviteId', '') != '' &&
+        isClaimingOwnInvite(get(/databases/$(database)/documents/staffDirectory/$(preUid)).data.get('inviteId', '')) &&
+        get(/databases/$(database)/documents/staffInvites/$(get(/databases/$(database)/documents/staffDirectory/$(preUid)).data.get('inviteId', ''))).data.staffUid == preUid;
+    }
+
+    function isValidTask(data) {
+      return data.keys().hasAll([
+          'title', 'description', 'priority', 'status',
+          'assignerId', 'assignerName', 'assigneeId', 'assigneeName', 'assigneeDepartment',
+          'dueAt', 'createdAt', 'updatedAt',
+          'resultNote', 'resultLink', 'rejectionReason', 'reviewNote', 'revisionCount'
+        ]) &&
+        data.keys().hasOnly([
+          'title', 'description', 'priority', 'status',
+          'assignerId', 'assignerName', 'assigneeId', 'assigneeName', 'assigneeDepartmentId', 'assigneeDepartment',
+          'dueAt', 'createdAt', 'updatedAt',
+          'acknowledgedAt', 'submittedAt', 'reviewedAt', 'approvedAt',
+          'resultNote', 'resultLink', 'rejectionReason', 'reviewNote', 'revisionCount'
+        ]) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.description is string && data.description.size() <= 3000 &&
+        data.priority in ['low', 'medium', 'high'] &&
+        data.status in ['new', 'in_progress', 'submitted', 'revision_requested', 'approved'] &&
+        isValidId(data.assignerId) &&
+        data.assignerName is string && data.assignerName.size() >= 1 && data.assignerName.size() <= 120 &&
+        isValidId(data.assigneeId) &&
+        data.assigneeName is string && data.assigneeName.size() >= 1 && data.assigneeName.size() <= 120 &&
+        (!('assigneeDepartmentId' in data) || (data.assigneeDepartmentId is string && data.assigneeDepartmentId.size() <= 128)) &&
+        data.assigneeDepartment is string && data.assigneeDepartment.size() <= 100 &&
+        data.dueAt is timestamp &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp &&
+        (!('acknowledgedAt' in data) || data.acknowledgedAt is timestamp) &&
+        (!('submittedAt' in data) || data.submittedAt is timestamp) &&
+        (!('reviewedAt' in data) || data.reviewedAt is timestamp) &&
+        (!('approvedAt' in data) || data.approvedAt is timestamp) &&
+        data.resultNote is string && data.resultNote.size() <= 3000 &&
+        data.resultLink is string && data.resultLink.size() <= 500 &&
+        data.rejectionReason is string && data.rejectionReason.size() <= 2000 &&
+        data.reviewNote is string && data.reviewNote.size() <= 2000 &&
+        data.revisionCount is int && data.revisionCount >= 0 && data.revisionCount <= 1000;
+    }
+
+    function isValidTaskEvent(data, taskId) {
+      return data.keys().hasAll(['taskId', 'actorId', 'actorName', 'action', 'note', 'createdAt']) &&
+        data.keys().hasOnly(['taskId', 'actorId', 'actorName', 'action', 'note', 'createdAt']) &&
+        data.taskId is string && data.taskId == taskId && isValidId(data.taskId) &&
+        data.actorId is string && data.actorId == request.auth.uid && isValidId(data.actorId) &&
+        data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 120 &&
+        data.action in ['assigned', 'accepted', 'submitted', 'rejected', 'approved', 'edited', 'file_added', 'file_edited'] &&
+        data.note is string && data.note.size() <= 2000 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidTaskFile(data, taskId) {
+      return data.keys().hasAll([
+          'taskId', 'name', 'mimeType', 'category', 'editorKind',
+          'textContent', 'dataBase64', 'sizeBytes', 'version',
+          'uploadedById', 'uploadedByName', 'lastEditedById', 'lastEditedByName',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'taskId', 'name', 'mimeType', 'category', 'editorKind',
+          'textContent', 'dataBase64', 'sizeBytes', 'version',
+          'uploadedById', 'uploadedByName', 'lastEditedById', 'lastEditedByName',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.taskId is string && data.taskId == taskId && isValidId(data.taskId) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 180 &&
+        data.mimeType is string && data.mimeType.size() >= 1 && data.mimeType.size() <= 120 &&
+        data.category in ['attachment', 'result'] &&
+        data.editorKind in ['document', 'spreadsheet', 'text', 'pdf', 'image'] &&
+        data.textContent is string && data.textContent.size() <= 450000 &&
+        data.dataBase64 is string && data.dataBase64.size() <= 700000 &&
+        (data.textContent.size() + data.dataBase64.size()) <= 750000 &&
+        data.sizeBytes is int && data.sizeBytes >= 0 && data.sizeBytes <= 700000 &&
+        data.version is int && data.version >= 1 && data.version <= 10000 &&
+        isValidId(data.uploadedById) &&
+        data.uploadedByName is string && data.uploadedByName.size() >= 1 && data.uploadedByName.size() <= 120 &&
+        isValidId(data.lastEditedById) &&
+        data.lastEditedByName is string && data.lastEditedByName.size() >= 1 && data.lastEditedByName.size() <= 120 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // 0. Departments Collection
+    match /departments/{departmentId} {
+      allow get: if isSignedIn() && isValidId(departmentId);
+      allow list: if isSupervisor() || (isSignedIn() && existing().active == true);
+
+      allow create: if isDirector() &&
+        isValidId(departmentId) &&
+        isValidDepartment(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if (
+        isDirector() &&
+        isValidId(departmentId) &&
+        isValidDepartment(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'description', 'headId', 'headName', 'active', 'updatedAt'
+        ])
+      ) || (
+        isClaimingPreStaff(existing().headId) &&
+        isValidId(departmentId) &&
+        isValidDepartment(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().headId == request.auth.uid &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['headId', 'updatedAt'])
+      );
+
+      allow delete: if isSuperAdmin() && isValidId(departmentId);
+    }
+
+    // 1. Staff Directory (Non-PII organizational profile & role)
+    match /staffDirectory/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isSupervisor() || isClaimingPreStaff(userId));
+      allow list: if isSupervisor();
+
+      allow create: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isValidStaffMember(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          (isOwner(userId) && incoming().active == true && (
+            incoming().role == 'employee' ||
+            (isBootstrappedSuperAdmin() && incoming().role == 'super_admin') ||
+            (
+              'inviteId' in incoming() &&
+              incoming().inviteId != '' &&
+              isClaimingOwnInvite(incoming().inviteId) &&
+              staffDocExists(get(/databases/$(database)/documents/staffInvites/$(incoming().inviteId)).data.staffUid) &&
+              incoming().role == getStaffRole(get(/databases/$(database)/documents/staffInvites/$(incoming().inviteId)).data.staffUid) &&
+              incoming().role != 'super_admin'
+            )
+          )) ||
+          (isDirector() && incoming().get('pendingActivation', false) == true && (isSuperAdmin() || incoming().role != 'super_admin'))
+        );
+
+      allow update: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isValidStaffMember(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (isSuperAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'role', 'departmentId', 'department', 'position', 'active', 'inviteId', 'displayName', 'updatedAt'
+          ])) ||
+          (isDirector() && existing().role != 'super_admin' && incoming().role != 'super_admin' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'role', 'departmentId', 'department', 'position', 'active', 'inviteId', 'displayName', 'updatedAt'
+            ])
+          ) ||
+          (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'department', 'position', 'updatedAt'
+          ]))
+        );
+
+      allow delete: if isValidId(userId) && (
+        (isSuperAdmin() && userId != request.auth.uid) ||
+        (isDirector() && userId != request.auth.uid && existing().get('pendingActivation', false) == true) ||
+        isClaimingPreStaff(userId)
+      );
+    }
+
+    // 2. Private User Info (Strict PII isolation)
+    match /usersPrivate/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isDirector() || isClaimingPreStaff(userId));
+      allow list: if isDirector();
+
+      allow create: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isValidUserPrivateInfo(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (isOwner(userId) || isDirector());
+
+      allow update: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isValidUserPrivateInfo(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['email', 'phone', 'updatedAt']) &&
+        (
+          isOwner(userId) ||
+          (isDirector() && (!staffDocExists(userId) || get(/databases/$(database)/documents/staffDirectory/$(userId)).data.get('pendingActivation', false) == true))
+        );
+
+      allow delete: if isValidId(userId) && (
+        (isDirector() && (!staffDocExists(userId) || get(/databases/$(database)/documents/staffDirectory/$(userId)).data.get('pendingActivation', false) == true)) ||
+        isClaimingPreStaff(userId)
+      );
+    }
+
+    // 2b. Staff Email Invites (Strict PII isolation)
+    match /staffInvites/{inviteId} {
+      allow get: if isDirector() || (
+        isVerifiedUser() &&
+        isValidId(inviteId) &&
+        (resource == null || existing().email == request.auth.token.email.lower())
+      );
+      allow list: if isDirector();
+
+      allow create: if isDirector() &&
+        isValidId(inviteId) &&
+        isValidStaffInvite(incoming(), inviteId) &&
+        incoming().createdById == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isDirector() &&
+        isValidId(inviteId) &&
+        isValidStaffInvite(incoming(), inviteId) &&
+        incoming().createdById == existing().createdById &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+
+      allow delete: if isDirector() || (
+        isVerifiedUser() &&
+        isValidId(inviteId) &&
+        existing().email == request.auth.token.email.lower()
+      );
+    }
+
+    // 3. Tasks Collection (Strict per-employee isolation & state machine)
+    match /tasks/{taskId} {
+      allow get: if isSignedIn() && isValidId(taskId) && (
+        existing().assigneeId == request.auth.uid ||
+        (isManager() && existing().assignerId == request.auth.uid) ||
+        isDirector()
+      );
+
+      allow list: if isSignedIn() && (
+        existing().assigneeId == request.auth.uid ||
+        (isManager() && existing().assignerId == request.auth.uid) ||
+        isDirector() ||
+        isClaimingPreStaff(existing().assigneeId)
+      );
+
+      allow create: if isSupervisor() &&
+        isValidId(taskId) &&
+        isValidTask(incoming()) &&
+        incoming().assignerId == request.auth.uid &&
+        incoming().status == 'new' &&
+        incoming().revisionCount == 0 &&
+        incoming().resultNote == '' &&
+        incoming().resultLink == '' &&
+        incoming().rejectionReason == '' &&
+        incoming().reviewNote == '' &&
+        !('acknowledgedAt' in incoming()) &&
+        !('submittedAt' in incoming()) &&
+        !('reviewedAt' in incoming()) &&
+        !('approvedAt' in incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isStaffActive(incoming().assigneeId);
+
+      allow update: if isVerifiedUser() &&
+        isValidId(taskId) &&
+        isValidTask(incoming()) &&
+        incoming().assignerId == existing().assignerId &&
+        incoming().assignerName == existing().assignerName &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          // Action 0: Invited employee claims pre-assigned tasks on first verified login
+          (
+            isClaimingPreStaff(existing().assigneeId) &&
+            incoming().assigneeId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['assigneeId', 'updatedAt'])
+          ) ||
+          // Super Admin / Director administrative override (edit details, reassign, or adjust status)
+          (isSuperAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'description', 'priority', 'status', 'dueAt',
+            'assigneeId', 'assigneeName', 'assigneeDepartmentId', 'assigneeDepartment',
+            'reviewNote', 'rejectionReason', 'updatedAt'
+          ])) ||
+          (isDirector() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'description', 'priority', 'dueAt',
+            'assigneeId', 'assigneeName', 'assigneeDepartmentId', 'assigneeDepartment', 'updatedAt'
+          ])) ||
+          // Action 1: Employee accepts new task into work (new -> in_progress)
+          (
+            existing().assigneeId == request.auth.uid &&
+            existing().status == 'new' &&
+            incoming().status == 'in_progress' &&
+            incoming().acknowledgedAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'acknowledgedAt', 'updatedAt'])
+          ) ||
+          // Action 2: Employee submits completed work (in_progress | revision_requested -> submitted)
+          (
+            existing().assigneeId == request.auth.uid &&
+            existing().status in ['in_progress', 'revision_requested'] &&
+            incoming().status == 'submitted' &&
+            incoming().resultNote.size() >= 1 &&
+            incoming().submittedAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'resultNote', 'resultLink', 'submittedAt', 'updatedAt'])
+          ) ||
+          // Action 3: Supervisor rejects submission with mandatory reason (submitted -> revision_requested)
+          (
+            (isDirector() || (isManager() && existing().assignerId == request.auth.uid)) &&
+            existing().status == 'submitted' &&
+            incoming().status == 'revision_requested' &&
+            incoming().rejectionReason.size() >= 3 &&
+            incoming().reviewedAt == request.time &&
+            incoming().revisionCount == existing().revisionCount + 1 &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'rejectionReason', 'reviewedAt', 'revisionCount', 'updatedAt'
+            ])
+          ) ||
+          // Action 4: Supervisor approves completed task (submitted -> approved — terminal state)
+          (
+            (isDirector() || (isManager() && existing().assignerId == request.auth.uid)) &&
+            existing().status == 'submitted' &&
+            incoming().status == 'approved' &&
+            incoming().reviewedAt == request.time &&
+            incoming().approvedAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'reviewNote', 'rejectionReason', 'reviewedAt', 'approvedAt', 'updatedAt'
+            ])
+          ) ||
+          // Action 5: Assigner edits task metadata before terminal approval
+          (
+            (isDirector() || (isManager() && existing().assignerId == request.auth.uid)) &&
+            existing().status != 'approved' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'description', 'priority', 'dueAt', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isDirector() && isValidId(taskId);
+
+      // 4. Task Events Subcollection (Master Gate derived from parent task)
+      match /events/{eventId} {
+        function parentTask() {
+          return get(/databases/$(database)/documents/tasks/$(taskId)).data;
+        }
+
+        function canAccessParentTask() {
+          return exists(/databases/$(database)/documents/tasks/$(taskId)) && (
+            parentTask().assigneeId == request.auth.uid ||
+            (isManager() && parentTask().assignerId == request.auth.uid) ||
+            isDirector()
+          );
+        }
+
+        function parentTaskAfter() {
+          return getAfter(/databases/$(database)/documents/tasks/$(taskId)).data;
+        }
+
+        function canAccessParentTaskAfter() {
+          return existsAfter(/databases/$(database)/documents/tasks/$(taskId)) && (
+            parentTaskAfter().assigneeId == request.auth.uid ||
+            (isManager() && parentTaskAfter().assignerId == request.auth.uid) ||
+            isDirector()
+          );
+        }
+
+        allow get: if isSignedIn() && isValidId(taskId) && isValidId(eventId) && canAccessParentTask();
+        allow list: if isSignedIn() && isValidId(taskId) && canAccessParentTask();
+
+        allow create: if isVerifiedUser() &&
+          isValidId(taskId) &&
+          isValidId(eventId) &&
+          canAccessParentTaskAfter() &&
+          isValidTaskEvent(incoming(), taskId) &&
+          incoming().createdAt == request.time;
+
+        allow update, delete: if false;
+      }
+
+      // 5. Task Files Subcollection (Attachments & Deliverables for In-Browser Read/Edit)
+      match /files/{fileId} {
+        function parentTaskForFile() {
+          return get(/databases/$(database)/documents/tasks/$(taskId)).data;
+        }
+
+        function canAccessTaskForFile() {
+          return exists(/databases/$(database)/documents/tasks/$(taskId)) && (
+            parentTaskForFile().assigneeId == request.auth.uid ||
+            (isManager() && parentTaskForFile().assignerId == request.auth.uid) ||
+            isDirector()
+          );
+        }
+
+        function parentTaskForFileAfter() {
+          return getAfter(/databases/$(database)/documents/tasks/$(taskId)).data;
+        }
+
+        function canAccessTaskForFileAfter() {
+          return existsAfter(/databases/$(database)/documents/tasks/$(taskId)) && (
+            parentTaskForFileAfter().assigneeId == request.auth.uid ||
+            (isManager() && parentTaskForFileAfter().assignerId == request.auth.uid) ||
+            isDirector()
+          );
+        }
+
+        allow get: if isSignedIn() && isValidId(taskId) && isValidId(fileId) && canAccessTaskForFile();
+        allow list: if isSignedIn() && isValidId(taskId) && canAccessTaskForFile();
+
+        allow create: if isVerifiedUser() &&
+          isValidId(taskId) &&
+          isValidId(fileId) &&
+          canAccessTaskForFileAfter() &&
+          isValidTaskFile(incoming(), taskId) &&
+          incoming().uploadedById == request.auth.uid &&
+          incoming().lastEditedById == request.auth.uid &&
+          incoming().version == 1 &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (
+            incoming().category == 'result' ||
+            isDirector() ||
+            parentTaskForFileAfter().assignerId == request.auth.uid
+          );
+
+        allow update: if isVerifiedUser() &&
+          isValidId(taskId) &&
+          isValidId(fileId) &&
+          canAccessTaskForFile() &&
+          isValidTaskFile(incoming(), taskId) &&
+          incoming().taskId == existing().taskId &&
+          incoming().category == existing().category &&
+          incoming().uploadedById == existing().uploadedById &&
+          incoming().uploadedByName == existing().uploadedByName &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().lastEditedById == request.auth.uid &&
+          incoming().updatedAt == request.time &&
+          incoming().version == existing().version + 1 &&
+          (parentTaskForFile().status != 'approved' || isDirector()) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'mimeType', 'editorKind', 'textContent', 'dataBase64',
+            'sizeBytes', 'version', 'lastEditedById', 'lastEditedByName', 'updatedAt'
+          ]);
+
+        allow delete: if isVerifiedUser() &&
+          isValidId(taskId) &&
+          isValidId(fileId) &&
+          canAccessTaskForFile() &&
+          (
+            isDirector() ||
+            parentTaskForFile().assignerId == request.auth.uid ||
+            (existing().uploadedById == request.auth.uid && existing().category == 'result' && parentTaskForFile().status != 'approved')
+          );
+      }
+    }
+  }
+}

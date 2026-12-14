@@ -1,0 +1,555 @@
+{
+  "entities": {
+    "Department": {
+      "title": "Department",
+      "description": "Organizational department with an assigned head and staff members.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Department name.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "description": {
+          "type": "string",
+          "description": "Department responsibilities or notes.",
+          "minLength": 0,
+          "maxLength": 500
+        },
+        "headId": {
+          "type": "string",
+          "description": "UID of the assigned department head (empty if unassigned).",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "headName": {
+          "type": "string",
+          "description": "Display name of the assigned department head.",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Whether the department is active."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when last updated."
+        }
+      },
+      "required": ["name", "description", "headId", "headName", "active", "createdAt", "updatedAt"]
+    },
+    "StaffMember": {
+      "title": "StaffMember",
+      "description": "Organization staff profile used for role-based access control and task assignment without exposing private contact PII.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the staff member.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Full name displayed in task assignments and reports.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "description": "Organizational role controlling permissions.",
+          "enum": ["super_admin", "director", "manager", "employee"]
+        },
+        "departmentId": {
+          "type": "string",
+          "description": "Linked Department document ID.",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "department": {
+          "type": "string",
+          "description": "Department or unit name.",
+          "minLength": 0,
+          "maxLength": 100
+        },
+        "position": {
+          "type": "string",
+          "description": "Job title within the organization.",
+          "minLength": 0,
+          "maxLength": 100
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Whether the staff member is active in the organization."
+        },
+        "pendingActivation": {
+          "type": "boolean",
+          "description": "True when pre-created by an admin before the employee signs in for the first time."
+        },
+        "inviteId": {
+          "type": "string",
+          "description": "SHA-256 hash of invited email matching /staffInvites/{inviteId} (empty if none).",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the staff record was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the staff record was last updated."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "role",
+        "department",
+        "position",
+        "active",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Isolated PII contact information accessible only to the account owner and super admin/director.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "description": "Verified email address.",
+          "minLength": 0,
+          "maxLength": 254
+        },
+        "phone": {
+          "type": "string",
+          "description": "Optional phone number.",
+          "minLength": 0,
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": ["uid", "email", "phone", "createdAt", "updatedAt"]
+    },
+    "StaffInvite": {
+      "title": "StaffInvite",
+      "description": "Admin-created staff email invite mapping a verified Google email hash to a pre-provisioned staffDirectory profile.",
+      "type": "object",
+      "properties": {
+        "emailHash": {
+          "type": "string",
+          "description": "SHA-256 hex digest of lowercase email matching document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "description": "Normalized lowercase Google email address of the invited employee.",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "staffUid": {
+          "type": "string",
+          "description": "Pre-created staffDirectory document UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdById": {
+          "type": "string",
+          "description": "UID of the director or super admin who created the employee.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when last updated."
+        }
+      },
+      "required": ["emailHash", "email", "staffUid", "createdById", "createdAt", "updatedAt"]
+    },
+    "Task": {
+      "title": "Task",
+      "description": "Organizational task assigned by a super admin, director, or manager to a specific employee with strict visibility isolation.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "Concise task title.",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "description": {
+          "type": "string",
+          "description": "Detailed instructions and expected deliverables.",
+          "minLength": 0,
+          "maxLength": 3000
+        },
+        "priority": {
+          "type": "string",
+          "description": "Urgency level of the task.",
+          "enum": ["low", "medium", "high"]
+        },
+        "status": {
+          "type": "string",
+          "description": "Current workflow state of the task.",
+          "enum": ["new", "in_progress", "submitted", "revision_requested", "approved"]
+        },
+        "assignerId": {
+          "type": "string",
+          "description": "UID of the supervisor who assigned the task.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "assignerName": {
+          "type": "string",
+          "description": "Display name of the assigner.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "assigneeId": {
+          "type": "string",
+          "description": "UID of the assigned employee.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "assigneeName": {
+          "type": "string",
+          "description": "Display name of the assigned employee.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "assigneeDepartmentId": {
+          "type": "string",
+          "description": "Department document ID of the assigned employee.",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "assigneeDepartment": {
+          "type": "string",
+          "description": "Department of the assigned employee.",
+          "minLength": 0,
+          "maxLength": 100
+        },
+        "dueAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Task deadline timestamp."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when task was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when task was last modified."
+        },
+        "acknowledgedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the employee acknowledged and started the task."
+        },
+        "submittedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the employee submitted the result."
+        },
+        "reviewedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the assigner reviewed the submission."
+        },
+        "approvedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the task was accepted as completed."
+        },
+        "resultNote": {
+          "type": "string",
+          "description": "Employee's completion summary or deliverable note.",
+          "minLength": 0,
+          "maxLength": 3000
+        },
+        "resultLink": {
+          "type": "string",
+          "description": "Optional URL to deliverable document or resource.",
+          "minLength": 0,
+          "maxLength": 500
+        },
+        "rejectionReason": {
+          "type": "string",
+          "description": "Reason provided by the supervisor when returning a task with deficiencies.",
+          "minLength": 0,
+          "maxLength": 2000
+        },
+        "reviewNote": {
+          "type": "string",
+          "description": "Approval comment or guidance from the supervisor.",
+          "minLength": 0,
+          "maxLength": 2000
+        },
+        "revisionCount": {
+          "type": "integer",
+          "description": "Number of times the task was returned for revision."
+        }
+      },
+      "required": [
+        "title",
+        "description",
+        "priority",
+        "status",
+        "assignerId",
+        "assignerName",
+        "assigneeId",
+        "assigneeName",
+        "assigneeDepartment",
+        "dueAt",
+        "createdAt",
+        "updatedAt",
+        "resultNote",
+        "resultLink",
+        "rejectionReason",
+        "reviewNote",
+        "revisionCount"
+      ]
+    },
+    "TaskEvent": {
+      "title": "TaskEvent",
+      "description": "Immutable audit trail event for task assignments, acceptances, submissions, rejections, and approvals.",
+      "type": "object",
+      "properties": {
+        "taskId": {
+          "type": "string",
+          "description": "Parent task document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actorId": {
+          "type": "string",
+          "description": "UID of the user performing the action.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actorName": {
+          "type": "string",
+          "description": "Display name of the actor.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "action": {
+          "type": "string",
+          "description": "Lifecycle event type.",
+          "enum": ["assigned", "accepted", "submitted", "rejected", "approved", "edited", "file_added", "file_edited"]
+        },
+        "note": {
+          "type": "string",
+          "description": "Contextual message, submission summary, or rejection reason.",
+          "minLength": 0,
+          "maxLength": 2000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the event was recorded."
+        }
+      },
+      "required": ["taskId", "actorId", "actorName", "action", "note", "createdAt"]
+    },
+    "TaskFile": {
+      "title": "TaskFile",
+      "description": "File attached to a task or uploaded as a result, readable and editable directly in the browser.",
+      "type": "object",
+      "properties": {
+        "taskId": {
+          "type": "string",
+          "description": "Parent task document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "File name including extension.",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "mimeType": {
+          "type": "string",
+          "description": "MIME type of the file.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "category": {
+          "type": "string",
+          "description": "Whether the file is an instruction attachment or an employee deliverable.",
+          "enum": ["attachment", "result"]
+        },
+        "editorKind": {
+          "type": "string",
+          "description": "In-browser viewer/editor type.",
+          "enum": ["document", "spreadsheet", "text", "pdf", "image"]
+        },
+        "textContent": {
+          "type": "string",
+          "description": "Editable plain text, markdown, HTML, or extracted document text.",
+          "minLength": 0,
+          "maxLength": 450000
+        },
+        "dataBase64": {
+          "type": "string",
+          "description": "Base64-encoded binary payload for xlsx, docx, pdf, or image files.",
+          "minLength": 0,
+          "maxLength": 700000
+        },
+        "sizeBytes": {
+          "type": "integer",
+          "description": "Approximate byte size of the file payload."
+        },
+        "version": {
+          "type": "integer",
+          "description": "Incrementing revision number for in-browser edits."
+        },
+        "uploadedById": {
+          "type": "string",
+          "description": "UID of the user who originally uploaded or created the file.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uploadedByName": {
+          "type": "string",
+          "description": "Display name of the original uploader.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "lastEditedById": {
+          "type": "string",
+          "description": "UID of the user who last edited the file.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "lastEditedByName": {
+          "type": "string",
+          "description": "Display name of the last editor.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when uploaded."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when last edited."
+        }
+      },
+      "required": [
+        "taskId",
+        "name",
+        "mimeType",
+        "category",
+        "editorKind",
+        "textContent",
+        "dataBase64",
+        "sizeBytes",
+        "version",
+        "uploadedById",
+        "uploadedByName",
+        "lastEditedById",
+        "lastEditedByName",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/departments/{departmentId}": {
+      "schema": {
+        "$ref": "#/entities/Department"
+      },
+      "description": "Organizational departments with assigned head and staff."
+    },
+    "/staffDirectory/{userId}": {
+      "schema": {
+        "$ref": "#/entities/StaffMember"
+      },
+      "description": "Organizational staff roles and non-PII profiles."
+    },
+    "/usersPrivate/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserPrivateInfo"
+      },
+      "description": "Owner-isolated and super-admin/director-accessible PII contact records."
+    },
+    "/staffInvites/{inviteId}": {
+      "schema": {
+        "$ref": "#/entities/StaffInvite"
+      },
+      "description": "Email-hash keyed invitations allowing pre-created employees to claim their role and pre-assigned tasks on first Google Sign-In."
+    },
+    "/tasks/{taskId}": {
+      "schema": {
+        "$ref": "#/entities/Task"
+      },
+      "description": "Organizational tasks isolated per assignee and assigner/director/super_admin."
+    },
+    "/tasks/{taskId}/events/{eventId}": {
+      "schema": {
+        "$ref": "#/entities/TaskEvent"
+      },
+      "description": "Immutable lifecycle audit log subcollection under each task."
+    },
+    "/tasks/{taskId}/files/{fileId}": {
+      "schema": {
+        "$ref": "#/entities/TaskFile"
+      },
+      "description": "Task attachment and deliverable files for in-browser reading and editing."
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "IjroNazorat",
+  "description": "Tashkilot rahbari va xodimlar uchun topshiriqlarni biriktirish, muddatlarni nazorat qilish, natijalarni qabul qilish va hisobot yuklab olish tizimi.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
