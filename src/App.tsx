@@ -413,6 +413,7 @@ export default function App() {
         navItems[0], // Boshqaruv
         navItems[1], // Tekshiruvda
         navItems[3], // Bo'limlar
+        navItems[4], // Xodimlar
         navItems[navItems.length - 1], // Kabinet
       ]
     : navItems;
@@ -802,7 +803,11 @@ export default function App() {
       <nav
         aria-label="Mobil navigatsiya"
         className={`md:hidden fixed bottom-0 left-0 right-0 z-40 h-16 pb-safe bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 grid ${
-          mobileNavItems.length === 4 ? 'grid-cols-4' : 'grid-cols-2'
+          mobileNavItems.length === 5
+            ? 'grid-cols-5'
+            : mobileNavItems.length === 4
+            ? 'grid-cols-4'
+            : 'grid-cols-2'
         } items-center`}
       >
         {mobileNavItems.map((item) => {
